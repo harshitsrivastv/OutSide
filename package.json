@@ -1,0 +1,10 @@
+{
+  "name": "@ayushshrivastv/outside-cli",
+  "version": "0.1.2",
+  "type": "module",
+  "description": "Football tracking, evidence-linked match reports and isolated Virtax jobs",
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=22"
+  }
+}
