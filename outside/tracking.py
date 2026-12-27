@@ -77,3 +77,87 @@ def features(source,records,meta,options):
         feats.append((i,players,view))
     cap.release()
     return feats,cluster(colors)
+
+def associate(source,records,meta,options):
+    feats,palette=features(source,records,meta,options)
+    print('Kit colours BGR',palette.round().tolist(),flush=True)
+    active={};seq=0;hist=defaultdict(list);tags=defaultdict(list);last=None;cuts=[]
+    cap=cv.VideoCapture(str(source));counter=0
+    for frame,det,view in feats:
+        while counter<=frame:
+            if not cap.grab():raise ValueError('Incomplete video during optical flow')
+            counter+=1
+        ok,pixels=cap.retrieve()
+        if not ok:raise ValueError('Frame decode failed')
+        gray=cv.cvtColor(cv.resize(pixels,(meta['width']//2,meta['height']//2)),cv.COLOR_BGR2GRAY)
+        drift,flows,cut=motion(last,gray,active)
+        if cut or not det:
+            if active:cuts.append(frame)
+            active={}
+        last=gray
+        for p in active.values():p['lag']+=1
+        current=[]
+        for b,color in det:
+            x,y,r,d,score,kind=b
+            dist=np.linalg.norm(palette-color,axis=1)
+            team='AB'[np.argmin(dist)] if kind==2 else ('R' if kind==3 else 'K')
+            if abs(dist[0]-dist[1])<20 and kind==2:team='U'
+            current.append((b,color,team))
+        ids=list(active);cost=np.full((len(ids),len(current)),999.)
+        for j,t in enumerate(ids):
+            p=active[t];old=p['box'];ht=max(22,old[3]-old[1]);ref=centre(old)
+            step=drift+p['vel']
+            delta=flows.get(t,step)
+            pred=ref+.75*delta+.25*step
+            for k,(b,col,team) in enumerate(current):
+                dc=centre(b)-pred
+                ds=np.hypot(dc[0],dc[1]*1.25)/ht
+                dh=abs(math.log((b[3]-b[1])/ht))
+                if ds>min(1.4,.67+.17*p['lag']) or dh>.72:continue
+                clash=.95 if p['team']!=team and 'U' not in (team,p['team']) else 0
+                cost[j,k]=ds+.45*dh+min(.45,np.linalg.norm(col-p['color'])/440)+clash
+        matches={k:ids[j] for j,k in zip(*linear_sum_assignment(cost)) if cost[j,k]<1.02}
+        used=set()
+        for k,(b,col,team) in enumerate(current):
+            x,y,r,d,score,kind=b
+            if k in matches:
+                t=matches[k];p=active[t]
+                v=.58*p['vel']+.42*(centre(b)-centre(p['box'])-drift)
+                col=.72*p['color']+.28*col
+                if team=='U':team=p['team']
+            else:
+                if score<.41:continue
+                seq+=1;t=seq;v=np.zeros(2)
+            active[t]=dict(box=b,team=team,color=col,vel=v,lag=0)
+            hist[t].append([frame,*b[:5]])
+            tags[t].append(team);used.add(t)
+        for t in list(active):
+            if t in used:continue
+            if active[t]['lag']>=4:del active[t];continue
+            p=active[t];disp=drift+p['vel'];p['box']=(np.array(p['box'][:4])+np.tile(disp,2)).tolist()
+    cap.release()
+    tracks=[];ct=Counter()
+    for track,r in hist.items():
+        if len(r)<3:continue
+        team=Counter(tags[track]).most_common(1)[0][0]
+        ct[team]+=1;tid=f'{team}{ct[team]:02d}'
+        tracks.append(dict(id=tid,team=team,samples=r))
+    return tracks,cuts,palette.tolist()
+def expand(tracks,meta):
+    byframe=defaultdict(list)
+    for tr in tracks:
+        r=np.array(tr['samples'],float)
+        if not len(r):continue
+        times=r[:,0].astype(int)
+        # Suppress single-frame box jitter without smoothing across a long occlusion.
+        points=r[:,1:5].copy()
+        if len(r)>2:
+            stable=((times[2:]-times[:-2])<=meta['fps']*.28)
+            points[1:-1][stable]=(.2*points[:-2]+.6*points[1:-1]+.2*points[2:])[stable]
+        for k,i in enumerate(times):
+            end=(times[k+1] if k+1<len(times) and times[k+1]-i<=max(3,meta['fps']*.4) else i+1)
+            for j in range(i,end):
+                u=(j-i)/(end-i)
+                b=points[k]*(1-u)+u*points[min(k+1,len(r)-1)]
+                byframe[j].append((tr['id'],tr['team'],b,r[k,5],j!=i))
+    return byframe
