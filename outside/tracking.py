@@ -161,3 +161,53 @@ def expand(tracks,meta):
                 b=points[k]*(1-u)+u*points[min(k+1,len(r)-1)]
                 byframe[j].append((tr['id'],tr['team'],b,r[k,5],j!=i))
     return byframe
+
+def ball_path(raw,secondary,meta,blocked):
+    pool=defaultdict(list)
+    for data,weight in [(raw,1.),(secondary,.9)]:
+        for i,boxes in data.items():
+            if any(a<=i<b for a,b in blocked):continue
+            for b in boxes:
+                x,y,r,d,c,cls=b;w=meta['width'];h=meta['height']
+                if cls or c<.12 or d-y>h*.043 or r-x>w*.024 or y<h*.08:continue
+                pool[i].append([i,(x+r)/2,(y+d)/2,c*weight])
+    # Support from other frames suppresses one-off stadium and field markings.
+    best=[];fps=meta['fps'];scale=meta['width']/1920
+    for i in sorted(pool):
+        quality=[]
+        for frame,x,y,c in pool[i]:
+            votes=[]
+            for j in range(max(i-7,0),i+8):
+                if j==i or not pool.get(j):continue
+                diff=max(1,abs(i-j))
+                votes.append(max(s*math.exp(-.5*((a-x)**2+(b-y)**2)/(scale*(12+16*diff))**2) for _,a,b,s in pool[j]))
+            val=c+.60*sum(sorted(votes,reverse=True)[:4])
+            if votes and max(votes)>.12 and val>.58:quality.append((val,[i,x,y,c]))
+        if quality:best.append(max(quality)[1])
+    return [[i,round(x,2),round(y,2),round(c,4)] for i,x,y,c in best]
+def interpolate_ball(samples,meta):
+    result={}
+    for k,(i,x,y,conf) in enumerate(samples):
+        result[i]=[x,y,conf,False]
+        if k==0:continue
+        n,a,b,s=samples[k-1]
+        if i-n>meta['fps']*.21 or np.hypot(x-a,y-b)>(i-n)*meta['width']*.025:continue
+        for j in range(n+1,i):
+            u=(j-n)/(i-n)
+            result[j]=[round(a+u*(x-a),2),round(b+u*(y-b),2),min(conf,s),True]
+    return result
+
+def build(source,folder,options=None,reuse=False):
+    path=Path(folder); meta=video_info(source); options=options or {}
+    primary={r['f']:r['boxes'] for r in read(path/'player.jsonl')}
+    secondary={r['f']:r['boxes'] for r in read(path/'ball.jsonl')} if (path/'ball.jsonl').exists() else {}
+    if reuse and (path/'tracks-raw.json').exists():raw=load(path/'tracks-raw.json')
+    else:
+        tracks,cuts,palette=associate(source,primary,meta,options)
+        raw=dict(meta=meta,tracks=tracks,cuts=cuts,palette=palette)
+        dump(path/'tracks-raw.json',raw)
+    ball=ball_path(primary,secondary,meta,options.get('no_wide',[]))
+    result=dict(**raw,ball=ball)
+    dump(path/'tracks.json',result)
+    print(len(raw['tracks']),'tracks;',len(ball),'ball detections;',len(interpolate_ball(ball,meta)),'frames with ball',flush=True)
+    return result
