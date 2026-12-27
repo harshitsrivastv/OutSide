@@ -69,3 +69,13 @@ def bypass(a,b,opponents):
             span=[68-k[1] for k in group]
             if min(span)<=y<=max(span):result+=1
     return result
+def action(ev):
+    kind=ev['type']['name']
+    if kind in ('Interception','Dribbled Past'):return True
+    if kind=='Duel':return ev.get('duel',{}).get('type',{}).get('name')=='Tackle'
+    return kind=='Foul Committed' and not ev.get('foul_committed',{}).get('offensive',False)
+def periodminute(row):return row['period'],int(row['time_s']//60)
+def ppda(team,passes,actions):
+    numer=sum(p['team']!=team and p['x_m']<=63 for p in passes)
+    denom=sum(a['team']==team and a['x_m']>=42 for a in actions)
+    return numer,denom,ratio(numer,denom)
