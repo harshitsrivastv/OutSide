@@ -90,3 +90,31 @@ def compute(data,out):
         if rows:table(out/(key+'.csv'),rows)
     if balls:table(out/'ball.csv',[dict(frame=i,s=round(i/fps,3),x_px=x,y_px=y,confidence=None if typ!='model' else c,source=typ) for i,(x,y,c,_,typ) in sorted(balls.items())])
     return dict(vision=summary,tracks=tracks,field=field,candidates=suggestions,footprints=footprints)
+def process(source,target):
+    with tempfile.TemporaryDirectory() as td:
+        base=Path(td);out=base/'tables';out.mkdir()
+        with zipfile.ZipFile(source) as z:
+            data=json.loads(z.read('input.json'))
+            for key in ('events','three-sixty','lineups'):
+                if key+'.json' in z.namelist():(base/(key+'.json')).write_bytes(z.read(key+'.json'))
+        result=compute(data,out)
+        if data.get('events'):
+            result['match']=stats(base,out,**data['events'])
+        result['receipt']=dict(input=file_hash(source),files={p.name:file_hash(p) for p in out.iterdir()})
+        with zipfile.ZipFile(target,'w',zipfile.ZIP_DEFLATED,compresslevel=4) as z:
+            z.writestr('result.json',json.dumps(result,ensure_ascii=False,allow_nan=False,separators=(',',':')))
+            for path in sorted(out.iterdir()):z.write(path,'data/'+path.name)
+def serve():
+    base=Path('/tmp/outside');base.mkdir(exist_ok=True)
+    (base/'ready').write_text('outside-v1')
+    while not (base/'run').exists():time.sleep(.08)
+    try:
+        process(base/'request.zip',base/'answer.zip')
+        (base/'done').write_text(file_hash(base/'answer.zip'))
+    except Exception:
+        (base/'failed').write_text(traceback.format_exc()[-2000:])
+    while True:time.sleep(15)
+if __name__=='__main__':
+    import sys
+    if len(sys.argv)==1:serve()
+    else:process(*sys.argv[1:])
