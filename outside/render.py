@@ -92,3 +92,25 @@ class Overlay:
             cv.circle(im,(bx,by),rad,INK,lw+3,cv.LINE_AA)
             cv.circle(im,(bx,by),rad,LIME,lw+1,cv.LINE_AA)
         return im
+def render(source,track,out,focus=None):
+    src=Path(source).resolve();out=Path(out).resolve()
+    if src==out or out.exists():raise FileExistsError(f'Refusing to overwrite {out}')
+    if track.get('sha256') and file_hash(src)!=track['sha256']:raise ValueError('Source differs from the analysis input')
+    m=track['meta'];overlay=Overlay(track,focus)
+    cap=cv.VideoCapture(str(src));temp=out.with_suffix('.partial.mp4')
+    command=['ffmpeg','-hide_banner','-loglevel','error','-y','-f','rawvideo','-pix_fmt','bgr24','-s',f"{m['width']}x{m['height']}",'-r',str(m['fps']),'-i','pipe:0','-i',str(src),'-map','0:v:0','-map','1:a:0?','-c:v','libx264','-threads','4','-preset','veryfast','-crf','14','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-t',str(m['frames']/m['fps']),'-movflags','+faststart',str(temp)]
+    proc=subprocess.Popen(command,stdin=subprocess.PIPE)
+    try:
+        for i in range(m['frames']):
+            ok,frame=cap.read()
+            if not ok:raise ValueError(f'Frame {i} missing')
+            proc.stdin.write(memoryview(overlay.draw(frame,i)))
+        proc.stdin.close()
+        if proc.wait():raise RuntimeError('FFmpeg did not finish')
+        if video_info(temp)['frames']!=m['frames']:raise RuntimeError('Frame count mismatch')
+        temp.replace(out)
+    finally:
+        cap.release()
+        if proc.poll() is None:proc.kill();proc.wait()
+        temp.unlink(missing_ok=True)
+if __name__=='__main__':render(sys.argv[1],load(sys.argv[2]),*sys.argv[3:])
