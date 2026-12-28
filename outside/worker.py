@@ -35,3 +35,58 @@ def timeline(tr):
         tracks.append(dict(track=t['id'],label=t['label'],team=t['team'],first=seq[0][0],last=seq[-1][0],
                            frames=n,samples=len(seq),visible_s=round(n/fps,2)))
     return frames,balls,tracks
+def on_field(P,H,hull,margin):
+    x,y=P
+    for (a,b),(c,d) in zip(hull,hull[1:]+hull[:1]):
+        if (c-a)*(y-b)-(d-b)*(x-a)<-margin*math.hypot(c-a,d-b):return
+    x,y,z=[r[0]*x+r[1]*y+r[2] for r in H]
+    if abs(z)<1e-8:return
+    if 0<=x/z<=105 and 0<=y/z<=68:return round(x/z,2),round(y/z,2)
+
+def compute(data,out):
+    tr=apply(data['raw'],data['edits']);tr['sha256']=data['sha256']
+    frames,balls,tracks=timeline(tr)
+    m=tr['meta'];h=m['height'];w=m['width'];fps=m['fps']
+    field=[];fits=[];footprints=[];suggestions=[];near=[]
+    for cal in data['fits']:
+        i=cal['frame'];s=cal['s']
+        if not frames.get(i) or any(a<=i<b for a,b in data['edits'].get('exclude',[])):continue
+        fits.append(cal);sides=defaultdict(list)
+        for tid,team,(x,y,r,b),c,it in frames[i]:
+            if b>=h*.995:continue
+            loc=on_field(((x+r)/2,b),cal['h'],cal['hull'],.11*w)
+            if loc is None:continue
+            if team in ('A','B'):sides[team].append(loc)
+            field.append(dict(frame=i,s=s,track=tid,team=team,x_m=loc[0],y_m=loc[1],interpolated=it))
+        for side,pts in sides.items():
+            if not 3<=len(pts)<=10:continue
+            xx,yy=zip(*pts)
+            r=dict(frame=i,s=s,team=side,seen=len(pts),span_x=round(max(xx)-min(xx),2),span_y=round(max(yy)-min(yy),2))
+            if data.get('attack_right'):
+                r['shape']=shape(pts if side==data['attack_right'] else [(105-x,68-y) for x,y in pts])
+            footprints.append(r)
+    for i,(a,b,*_) in sorted(balls.items()):
+        candidates=sorted((math.hypot(a-(l+r)/2,b-d)/max(1,d-y),tid,side) for tid,side,(l,y,r,d),c,it in frames.get(i,[]) if side in 'AB')
+        if not candidates or candidates[0][0]>.48 or len(candidates)>1 and candidates[1][0]-candidates[0][0]<.15:continue
+        dist,tid,side=candidates[0]
+        if near and near[-1]['track']==tid and i-near[-1]['end']<=max(1,fps*.17) and not any(near[-1]['end']<c<=i for c in tr['cuts']):
+            near[-1].update(end=i,x2=a,y2=b,count=near[-1]['count']+1)
+        else:near.append(dict(start=i,end=i,track=tid,team=side,x1=a,y1=b,x2=a,y2=b,count=1))
+    near=[r for r in near if r['count']>=max(2,round(fps*.12))]
+    for l,r in zip(near,near[1:]):
+        n=l['end'];k=r['start']
+        if l['track']==r['track'] or k-n>fps*2.5 or any(n<c<=k for c in tr['cuts']):continue
+        if sum(i in balls for i in range(n,k+1))<.7*(k-n+1):continue
+        suggestions.append(dict(start_s=round(n/fps,3),end_s=round(k/fps,3),origin=l['track'],target=r['track'],
+            review='possible pass' if l['team']==r['team'] else 'possible turnover',
+            start_x_px=l['x2'],start_y_px=l['y2'],end_x_px=r['x1'],end_y_px=r['y1']))
+    summary=dict(**m,tracks=len(tracks),player_frames=len(frames),ball_frames=len(balls),
+        ball_sources=dict(Counter(b[4] for b in balls.values())),calibrated=len(fits),attempts=data['pitch_samples'],
+        median_loo_m=med(r['median_loo_m'] for r in fits),positions=len(field),reviewed=bool(data['edits']),
+        candidates=len(suggestions),input_sha256=tr['sha256'],cache=data.get('cache',False))
+    dump(out/'tracking.json',tr);dump(out/'vision.json',summary);dump(out/'calibration.json',fits)
+    dump(out/'visible-shape.json',footprints)
+    for key,rows in [('field',field),('tracks',tracks),('proximity',near),('review-queue',suggestions)]:
+        if rows:table(out/(key+'.csv'),rows)
+    if balls:table(out/'ball.csv',[dict(frame=i,s=round(i/fps,3),x_px=x,y_px=y,confidence=None if typ!='model' else c,source=typ) for i,(x,y,c,_,typ) in sorted(balls.items())])
+    return dict(vision=summary,tracks=tracks,field=field,candidates=suggestions,footprints=footprints)
