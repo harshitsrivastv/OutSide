@@ -411,3 +411,9 @@ class Book:
             self.camera_samples()
             self.review()
         self.c.save()
+def write(target,data,source=None):
+    from .editorial import Edition
+    Edition(target,data,source).build()
+if __name__=='__main__':
+    import sys
+    with zipfile.ZipFile(sys.argv[1]) as z:write(sys.argv[2],json.loads(z.read('result.json')))
