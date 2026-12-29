@@ -167,3 +167,63 @@ class Book:
                 y=680+22*j
                 self.row(y,[r['clock'],short(r['lost_by']),short(r['player']),f"{r['x_m']:.1f}, {r['y_m']:.1f}",r['next_10s']],[4,57,172,290,390],[45,110,112,90,120],22,shade=j%2==0,color=self.colors[r['team']])
             self.txt(L,782,'Time    /    last actor    /    next actor    /    regain location    /    next ten seconds',8.5,muted)
+    def shapes(self):
+        m=self.m
+        complete=[x for x in m['observed'] if x['seen']==10 and x['phase']=='OOP']
+        if not complete:return
+        self.start('Match    /    Defensive organisation','The space between lines','Both teams defend the left goal in these independent views. Each dot is one outfielder. Vertical rules show the average depth of each fitted line.')
+        for j,t in enumerate(self.teams):
+            col=self.colors[t];y=163+j*257
+            samples=each(complete,'team',t)
+            self.txt(L,y,t,17,col,True,width=D)
+            if not samples:self.txt(L,y+35,'No complete defensive frame available.');continue
+            top=collections.Counter(s['bands'] for s in samples).most_common(1)[0]
+            inside=[x for x in samples if x['event'] in {s['event'] for s in m['clip']['shape']}]
+            snap=inside[0] if inside else next(x for x in samples if x['bands']==top[0])
+            p=self.pitch(L,y+16,300)
+            for group in cut_lines(snap['points']):
+                x=statistics.mean(a for a,b in group)
+                self.line(*p(x,0),*p(x,68),col,.9,True)
+            for a,b in snap['points']:self.dot(*p(a,b),4.4,col,white)
+            self.txt(L,y+227,f"P{snap['period']}   {clock(snap['time_s'])}    /    {snap['bands']} in this frame",9,muted,True)
+            x=L+320
+            self.txt(x,y+28,'FRAME',8.5,muted,True);self.txt(R,y+28,'MEDIAN',8.5,muted,True,'r')
+            for k,(lab,colname) in enumerate([('Back line','back_m'),('Back to middle','back_mid_m'),('Middle to front','mid_front_m'),('Width','width_m'),('Depth','length_m')]):
+                z=y+54+k*22
+                self.txt(x,z,lab,9.4);self.txt(x+139,z,num(snap[colname]),10,col,True,'r')
+                self.txt(R,z,num(med(v[colname] for v in samples)),10,ink,True,'r')
+            self.para(x,y+177,f"Most frequent split   {top[0]}\\n{top[1]} of {len(samples)} complete views. Distances are in metres.".replace('\\n','\n'),R-x,9.7)
+        self.caption(677,'How much of the pitch is visible?','The medians above require all ten outfielders. The minute tables also include partial views with at least seven. Three depth bands describe an instant in play. They do not establish a fixed formation.')
+    def phase(self):
+        views=[s for s in self.m['observed'] if s['seen']==10]
+        if not views:return
+        self.start('Match    /    Team shape','With and without the ball','The charts compare median width, depth and back-line height from complete outfield views. Each pair of bars uses the same scale.')
+        for j,t in enumerate(self.teams):
+            col=self.colors[t];y=174+j*261
+            self.txt(L,y,t,17,col,True)
+            for k,(kind,title) in enumerate([('IP','In possession'),('OOP','Out of possession')]):
+                arr=[s for s in views if s['team']==t and s['phase']==kind]
+                x=L+k*270
+                self.txt(x,y+27,f'{title}    /    {len(arr)} views',10,ink,True)
+                for n,(lab,key,scale) in enumerate([('Width','width_m',68),('Depth','length_m',105),('Back line','back_m',105),('Bounding area','envelope_m2',7140)]):
+                    z=y+55+n*41;val=med(s[key] for s in arr)
+                    self.txt(x,z,lab,10,muted);self.txt(x+244,z,num(val,0 if n==3 else 1)+(' m²' if n==3 else ' m'),10,ink,True,'r')
+                    self.rect(x,z+8,244,6,pale)
+                    if val:self.rect(x,z+8,244*val/scale,6,col if k==0 else blend(col,white,.25))
+        self.caption(674,'Reading compactness','Bounding area is the smallest rectangle aligned with the pitch that contains the observed outfielders. OutSide takes the median of each frame’s area. Multiplying two median distances will generally give a different result.')
+    def pressure(self):
+        self.start('Match    /    Pressing','Where pressure arrives','For each team, the left edge is its own goal line. Dots locate recorded pressure events. The dashed rule marks the defensive-action threshold for PPDA.')
+        for k,t in enumerate(self.m['summary']):
+            name=t['name'];col=self.colors[name];x=L+269*k
+            self.txt(x,172,name,16,col,True,width=245)
+            p=self.pitch(x,187,249)
+            self.line(*p(42,0),*p(42,68),ink,.9,True)
+            for z in each(self.m['pressure'],'team',name):self.dot(*p(z['x_m'],z['y_m']),1.9,blend(col,white,.18),white,.25)
+            a,b,ppda=t['ppda']
+            self.txt(x,390,num(ppda,2),24,col,True)
+            self.txt(x+247,389,f'{a} passes / {b} actions',10,muted,True,'r')
+            for j,(label,value) in enumerate([('Recorded pressures',t['pressure']),('Median pressure height',num(t['height'])+' m'),('Regains in attacking third',t['high']),('Pressure within five seconds',f"{t['reactions']} / {t['losses']}"),('Median delay when observed',num(t['reaction'],2)+' s')]):
+                y=426+j*26;self.line(x,y-16,x+248,y-16,pale)
+                self.txt(x,y,label,9.9);self.txt(x+247,y,value,10.6,col,True,'r')
+        self.caption(563,'PPDA measures passes allowed per defensive action','Count opposition pass attempts starting within 63 m of their own goal. Divide by tackles, interceptions, dribbled-past events and defensive fouls at least 42 m from the defending goal. This version includes restarts. A lower value means fewer passes per action.')
+        self.caption(676,'How quickly does the team respond?','The delay starts at the opponent’s first recorded control and ends at the losing side’s next pressure within five seconds, before another change or stoppage. The median excludes cases with no observed response. It measures delay, not sprint speed.')
