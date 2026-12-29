@@ -299,3 +299,115 @@ class Book:
         for k,r in enumerate(arr[:10]):
             self.row(505+18*k,[r['period'],r['clock'],short(r['lost_by']),short(r['player']),num(r['x_m'])+', '+num(r['y_m']),r['next_10s'].split(' / ')[-1]],pos,wid,18,k%2==0,color=self.colors[r['team']])
         self.caption(695,'Attribution is provisional','A new on-ball actor from the other team within eight seconds suggests a change of control. The previous actor may have made a clearance or contested pass. These counts do not assign individual fault. See turnovers.csv for the event sequence.')
+    def players(self):
+        for t in self.teams:
+            color=self.colors[t]
+            group=sorted(each(self.m['players'],'team',t),key=lambda r:r['number'])
+            a=each(group,'phase','IP');b={v['pid']:v for v in each(group,'phase','OOP')}
+            self.start('Match    /    Average positions',t+' by phase','Mean locations of recorded player actions. Averages weight events equally. The team attacks to the right in both views. All coordinates are in metres.')
+            for j,phase in enumerate(['IP','OOP']):
+                x=L+269*j;self.txt(x,160,['In possession','Out of possession'][j],13,color,True)
+                p=self.pitch(x,173,249)
+                for r in sorted(each(group,'phase',phase),key=lambda r:r['samples']):
+                    if not r['samples']:continue
+                    loc=p(r['x_m'],r['y_m'])
+                    self.dot(*loc,3.7 if r['samples']>=10 else 2.7,color if r['samples']>=10 else white,white if r['samples']>=10 else color,.8)
+            self.txt(L,354,'Open dots have fewer than ten observations. Use the table for overlapping averages.',9,muted)
+            pos=[4,30,176,242,270,336,367,419,457,490];wid=[22,140,62,22,62,27,46,34,31,25]
+            self.row(389,['No.','Player','With ball','N','Without','N','Passes','Acts','Lost','Won'],pos,wid,20,header=True,sz=8.5)
+            for j,r in enumerate(a[:22]):
+                s=b[r['pid']];loc=lambda v:num(v['x_m'])+', '+num(v['y_m']) if v['samples'] else '—'
+                self.row(408+j*16.6,[r['number'],fmt(r['player']),loc(r),r['samples'],loc(s),s['samples'],str(r['completed'])+'/'+str(r['attempted']),r['touches'],r['losses'],r['regains']],pos,wid,16.6,shade=j%2==0,sz=8.6)
+            self.para(L,764,'N counts actions used for each mean. Passes show completions over attempts. Acts counts selected on-ball events. Losses and wins use the inferred transitions on the preceding pages.',D,9.4)
+            for k,page in enumerate(chunk(a,6)):
+                self.start('Players    /    '+t+'    /    '+str(k+1),t+' on the ball','Each dot marks a recorded pass, receipt, shot, dribble, clearance, recovery, interception, miscontrol or dispossession. A single physical touch can generate several events.')
+                for i,r in enumerate(page):
+                    x=L+269*(i%2);y=168+208*(i//2)
+                    self.txt(x,y,str(r['number'])+'    '+fmt(r['player']),11.4,color,True,width=189)
+                    self.txt(x+247,y,str(r['touches'])+' acts',9.3,muted,False,'r')
+                    p=self.pitch(x,y+12,247)
+                    for u in each(self.m['contacts'],'pid',r['pid']):
+                        self.dot(*p(u['x_m'],u['y_m']),2.1,color if u['kind']!='Shot' else ink,white,.3)
+                    self.txt(x,y+188,f"{r['completed']} / {r['attempted']} passes     ·     {r['losses']} lost     ·     {r['regains']} won",9.3,muted)
+    def appendix(self):
+        for t in self.teams:
+            phases=each(self.m['minutes'],'team',t)
+            pairs=list(zip(each(phases,'phase','IP'),each(phases,'phase','OOP')))
+            for n,group in enumerate(chunk(pairs,36)):
+                self.start('Appendix    /    '+t+'    /    '+str(n+1),'Minute by minute','Medians in metres. Each row starts at the named minute on the match clock. Period numbers keep stoppage time separate. N counts accepted views. A dash marks missing evidence.')
+                self.txt(L+55,164,'IN POSSESSION',9,self.colors[t],True)
+                self.txt(L+269,164,'OUT OF POSSESSION',9,self.colors[t],True)
+                idx=[4,24,55,76,108,141,174,207,268,290,322,355,388,421,471]
+                wd=[15,28]+[19,31,31,31,31,31]*2+[40]
+                self.row(185,['P','Min']+['N','Back','B–M','M–F','Width','Depth']*2+['PPDA'],idx,wd,20,header=True,sz=7.8)
+                for j,(a,b) in enumerate(group):
+                    def val(x):return [x['n']]+[num(x[k]) for k in ('back_m','back_mid_m','mid_front_m','width_m','length_m')]
+                    self.row(204+j*14.55,[a['period'],a['minute_start']]+val(a)+val(b)+[num(b['ppda'],2)],idx,wd,14.55,shade=j%2==0,sz=8.0)
+                self.line(L+254,193,L+254,195+len(group)*14.55,grid,.6)
+                self.para(L,751,'Back is distance from the team’s own goal. B–M and M–F are gaps from back to middle and middle to front. Partial views can understate width and depth. PPDA is blank without a qualifying action. See minutes.csv for areas and pressing details.',D,9.2)
+    def camera_samples(self):
+        self.start('Video    /    Field observations','Spacing in the visible area',
+                   'Each map shows the sampled view with the most projected players for that kit. Distances describe the players in view. Off-camera players can make the team wider or deeper.')
+        for side,team in enumerate(('A','B')):
+            x=L+side*270
+            col=self.colors[team]
+            views=each(self.d['footprints'],'team',team)
+            self.txt(x,179,('A    /    Light kit','B    /    Dark kit')[side],15,col,True)
+            plot=self.pitch(x,198,246)
+            if not views:
+                self.txt(x,386,'Too few projected players in view.',10,muted)
+                continue
+            best=max(views,key=lambda r:(r['seen'],bool(r.get('shape'))))
+            for row in self.d['field']:
+                if row['team']==team and row['frame']==best['frame']:
+                    self.dot(*plot(row['x_m'],row['y_m']),4,col,white)
+            self.txt(x,384,f"{best['s']:.2f} s    /    {best['seen']} players    /    {len(views)} views",10,muted,True)
+            fit=best.get('shape') or {}
+            for j,(label,value) in enumerate([('Visible width',best['span_y']),('Visible depth',best['span_x']),
+                    ('Back line',fit.get('back_m')),('Back to middle',fit.get('back_mid_m')),('Middle to front',fit.get('mid_front_m'))]):
+                y=412+20*j
+                self.line(x,y-14,x+246,y-14,pale)
+                self.txt(x,y,label)
+                self.txt(x+246,y,num(value)+' m' if value is not None else '—',10,col,True,'r')
+        self.caption(518,'Which way is the team attacking?',
+                     'The maps use camera coordinates. Line estimates require an attack direction, at least seven outfielders in view and a valid three-line fit. Set --attack-right A or B for a single period.')
+        rows=self.d['candidates']
+        self.txt(L,650,'Review the ball movement',15,ink,True)
+        if rows:
+            self.txt(R,650,'FIRST SIX CANDIDATES',8,muted,True,'r')
+            for j,r in enumerate(rows[:6]):
+                self.row(678+j*19,[f"{r['start_s']:.2f} – {r['end_s']:.2f} s",r['origin']+'  →  '+r['target'],r['review']],
+                        [5,168,350],[154,173,160],19,shade=j%2==0)
+        else:
+            self.para(L,680,'No candidate linked two different tracks with enough ball observations between them. This can happen on a short clip or when the ball is hidden. Inspect the marked replay before drawing a conclusion.')
+
+    def review(self):
+        self.start('Video    /    Track register','Who stays in view?','One person can generate several IDs across cuts. Times refer to this file. Visible duration excludes gaps and includes short interpolations. The full register is in tracks.csv.')
+        pos=[4,65,237,304,372,447];wid=[50,160,61,60,65,66]
+        self.row(166,['ID','Label','First (s)','Last (s)','Samples','Visible (s)'],pos,wid,21,header=True)
+        for j,r in enumerate(sorted(self.d['tracks'],key=lambda a:-a['frames'])[:21]):
+            self.row(190+j*21,[r['track'],r['label'],num(r['first']/self.v['fps'],2),num(r['last']/self.v['fps'],2),r['samples'],num(r['visible_s'],2)],pos,wid,21,j%2==0,sz=9.8)
+        self.caption(653,'What to check before coaching',f"OutSide found {self.v['candidates']} possible transfers between nearby players. Check them against the footage before coding passes or losses. A player's proximity to the ball does not prove control. Full-match PPDA and individual actions require an event feed.")
+    def methods(self):
+        self.start('Appendix    /    Methods','How to audit this report')
+        sections=[
+        ('01    Match clock', 'The first four periods count toward match totals. The clock adds 45, 90 and 105 minutes to later period timestamps. First-half stoppage and second-half play can share a clock value. Use the period and event ID together.'),
+        ('02    Scope of the evidence','The video timeline starts at frame zero. Event time belongs to the data provider. The two clocks differ slightly. Match events and 360 observations do not identify a player in a video frame. Shirt numbers on the example replay come from review.'),
+        ('03    Pitch coordinates','StatsBomb coordinates scale from 120 by 80 units to a 105 by 68 metre reference field. Teams attack right. Opponent snapshots rotate through 180 degrees. The video map instead keeps the camera orientation.'),
+        ('04    Lines and distances','OutSide fits three consecutive groups along the attacking axis by minimizing within-group squared error. At least seven visible outfielders and three metres between adjacent means are required. Only one qualifying snapshot per team per second is retained.'),
+        ('05    Missing evidence','The 360 feed samples actions. It cannot support continuous speed, off-camera positioning or a full running-distance total. The camera fit uses six or more landmarks and rejects fits with a median leave-one-out residual above 1.4 metres.'),
+        ('06    Reproduction','The data folder holds the minute table, pass ledger, directed network, action locations, changes of control and tracking evidence. Use the event UUID to join records. File digests in receipt.json let you check the delivered tables.')]
+        for j,(name,body) in enumerate(sections):
+            self.caption(120+104*j,name,body)
+        self.line(L,748,R,748);self.txt(L,771,'StatsBomb Open Data    /    github.com/statsbomb/open-data',9,home,True)
+        self.c.linkURL('https://github.com/statsbomb/open-data',(L,H-778,R,H-753))
+    def build(self):
+        if self.m:self.cover()
+        self.vision()
+        if self.m:
+            self.passage();self.shapes();self.phase();self.pressure();self.passing();self.breaks()
+            self.losses();self.players();self.appendix();self.methods()
+        else:
+            self.camera_samples()
+            self.review()
+        self.c.save()
