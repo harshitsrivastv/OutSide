@@ -227,3 +227,75 @@ class Book:
                 self.txt(x,y,label,9.9);self.txt(x+247,y,value,10.6,col,True,'r')
         self.caption(563,'PPDA measures passes allowed per defensive action','Count opposition pass attempts starting within 63 m of their own goal. Divide by tackles, interceptions, dribbled-past events and defensive fouls at least 42 m from the defending goal. This version includes restarts. A lower value means fewer passes per action.')
         self.caption(676,'How quickly does the team respond?','The delay starts at the opponent’s first recorded control and ends at the losing side’s next pressure within five seconds, before another change or stoppage. The median excludes cases with no observed response. It measures delay, not sprint speed.')
+    def passing(self):
+        for t in self.m['summary']:
+            team=t['name'];col=self.colors[team]
+            rows=each(self.m['passes'],'team',team);net=each(self.m['network'],'team',team)
+            self.start('Match    /    Pass network',team+' in possession','Eleven most frequent passers, placed at their mean pass origins. Line weight shows completed exchanges in both directions.')
+            self.metrics(152,[('Attempts',t['passes'],ink),('Completed',t['complete'],col),('Completion',num(t['complete']*100/max(1,t['passes']))+'%',col),('Line breaks',t['breaks'],ink)])
+            p=self.pitch(L,223,D)
+            group=collections.defaultdict(list)
+            for r in rows:group[r['player']].append(r)
+            people={r['player']:r for r in each(self.m['players'],'team',team)}
+            names=sorted(group,key=lambda n:-len(group[n]))[:11]
+            xy={n:p(avg(z['x_m'] for z in group[n]),avg(z['y_m'] for z in group[n])) for n in names}
+            links=collections.Counter()
+            for r in net:
+                if r['player'] in names and r['recipient'] in names:links[tuple(sorted([r['player'],r['recipient']]))]+=r['count']
+            for (a,b),n in reversed(links.most_common(24)):
+                if n<2:continue
+                self.line(*xy[a],*xy[b],blend(col,white,.72-.45*min(1,n/25)),.35+n*.16)
+            loc={}
+            for name in names:
+                x,y=xy[name]
+                for j in range(60):
+                    dist=4*math.sqrt(j)
+                    u=x+dist*math.cos(2.4*j);v=y+dist*math.sin(2.4*j)
+                    if all(math.hypot(u-a,v-b)>21 for a,b in loc.values()):break
+                loc[name]=(u,v)
+                if abs(x-u)+abs(y-v)>2:self.line(x,y,u,v,ink,1);self.dot(x,y,1.6,ink)
+                self.dot(u,v,9.8,col,white,1.1);self.txt(u,v+3.3,people.get(name,{}).get('number','?'),9.3,white,True,'c')
+            self.txt(L,584,'LEADING CONNECTIONS    /    ALL PLAYERS',9,muted,True)
+            for j,r in enumerate(net[:6]):
+                x=L+269*(j//3);y=608+21*(j%3)
+                self.txt(x,y,short(r['player'])+'   to   '+short(r['recipient']),10,ink,True,width=206)
+                self.txt(x+244,y,r['count'],11,col,True,'r')
+            self.caption(675,'Reading the network','The map shows the eleven most frequent passers and up to 24 links with at least two exchanges. Short leaders separate overlapping shirt numbers. The table ranks one-way links, including substitutes. Every directed pair is in network.csv.')
+    def breaks(self):
+        self.start('Match    /    Progression','Through a defensive line','Each arrow is a completed forward pass that crosses the average depth of a fitted opposition line within its lateral span. Both teams attack right.')
+        for k,t in enumerate(self.m['summary']):
+            team=t['name'];col=self.colors[team];y=166+k*256
+            self.txt(L,y,team,16,col,True)
+            p=self.pitch(L,y+15,315)
+            arr=[x for x in each(self.m['passes'],'team',team) if x['lines']]
+            for a in arr:
+                self.arrow(p(a['x_m'],a['y_m']),p(a['end_x_m'],a['end_y_m']),blend(col,white,.4) if a['lines']==1 else col,.92 if a['lines']==1 else 1.8,3)
+            x=L+336
+            self.txt(x,y+39,str(len(arr))+' passes',19,col,True)
+            self.txt(x,y+61,f"{t['assessed']} of {t['complete']} completions assessed",9.2,muted,False,width=179)
+            self.txt(x,y+94,'MOST FREQUENT PASSERS',8.3,muted,True)
+            for j,(name,count) in enumerate(collections.Counter(r['player'] for r in arr).most_common(5)):
+                self.txt(x,y+116+22*j,short(name),10.5,ink,True)
+                self.txt(R,y+116+22*j,count,10.5,col,True,'r')
+        self.caption(680,'When the line count is unknown','For a forward pass, OutSide requires a usable defensive view at release. It counts a line only if the start and end are at least one metre on opposite sides. A pass can break several lines. Each arrow counts once.')
+    def losses(self):
+        self.start('Match    /    Transitions','What follows a turnover','Maps face the same way for each team. Open circles show that team’s last action before an inferred loss. Solid dots show where that team regained control.')
+        for k,t in enumerate(self.m['summary']):
+            side=t['name'];col=self.colors[side];x=L+k*269
+            rows=each(self.m['turnovers'],'team',side)
+            lost=each(self.m['turnovers'],'lost_team',side)
+            self.txt(x,169,side,16,col,True)
+            p=self.pitch(x,185,249)
+            for r in lost:self.dot(*p(r['last_x_m'],r['last_y_m']),2.3,None,'#687676',.68)
+            for r in rows:self.dot(*p(r['x_m'],r['y_m']),2.25,col,white,.3)
+            self.txt(x,370,f"{len(rows)} regains    /    {len(lost)} losses",11.8,col,True)
+            shots=sum(r['next_10s'].startswith('Shot') for r in rows)
+            self.txt(x,392,f"{shots} followed by a shot within ten seconds",9.8,muted)
+            self.txt(x,415,f"{sum(r['next_10s']=='Lost again' for r in rows)} lost again within ten seconds",9.8,muted)
+        self.txt(L,459,'REGAINS THAT LED TO SHOTS    /    UP TO TEN SECONDS',9,muted,True)
+        pos=[4,40,95,214,309,414];wid=[31,50,110,88,90,100]
+        self.row(485,['Period','Time','Last actor','Won by','Regain (x, y)','Shot outcome'],pos,wid,20,header=True)
+        arr=[r for r in self.m['turnovers'] if r['next_10s'].startswith('Shot')]
+        for k,r in enumerate(arr[:10]):
+            self.row(505+18*k,[r['period'],r['clock'],short(r['lost_by']),short(r['player']),num(r['x_m'])+', '+num(r['y_m']),r['next_10s'].split(' / ')[-1]],pos,wid,18,k%2==0,color=self.colors[r['team']])
+        self.caption(695,'Attribution is provisional','A new on-ball actor from the other team within eight seconds suggests a change of control. The previous actor may have made a clearance or contested pass. These counts do not assign individual fault. See turnovers.csv for the event sequence.')
