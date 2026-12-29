@@ -102,3 +102,68 @@ class Book:
         if shade or header:self.rect(L,y-height*.71,D,height,ink if header else faint)
         for j,(v,x,w) in enumerate(zip(vals,positions,widths)):
             self.txt(L+x,y,v,sz,white if header else color,header or j==0,width=w)
+    def cover(self):
+        self.start('2022 World Cup final    /    Lusail    /    18 Dec 2022' if self.final else 'Match review    /    Events and video')
+        t,u=self.teams
+        self.txt(L,111,t,48,home,True,width=D-50)
+        self.txt(L,164,'v '+u,48,away,True,width=D-45)
+        if self.final:
+            self.txt(R,107,'3 – 3',34,ink,True,'r')
+            self.txt(R,130,'AFTER EXTRA TIME',8,muted,True,'r')
+            self.txt(R,152,'Argentina won 4–2 on penalties',10,ink,False,'r')
+        clip=self.m['clip']
+        self.txt(L,202,'THE SELECTED PLAY     /     '+clock(clip['start'])+' – '+clock(clip['end'])+'     /     EVENT CLOCK',9,muted,True)
+        p=self.pitch(L,217,D,True)
+        passes=clip['passes'][-5:] if self.final else clip['passes'][-40:]
+        for i,r in enumerate(passes):
+            flip=r['team']!=t
+            def loc(x,y):return p(105-x,68-y) if flip else p(x,y)
+            a=loc(r['x_m'],r['y_m']);b=loc(r['end_x_m'],r['end_y_m'])
+            self.arrow(a,b,'#FFAF80' if flip else mint,1.9,6)
+            self.dot(*a,3.3,white,ink)
+        if self.final:
+            self.dot(*b,5,mint,white);self.arrow(b,p(105,41.7*68/80),white,1.7,5)
+            self.txt(L+18,247,'FIVE PASSES',12,mint,True)
+            self.txt(L+18,266,'9.76 s from regain to shot',11,white)
+            for r,(dx,dy) in zip(passes,[(-43,3),(-55,-9),(-12,-11),(-13,18),(-27,20)]):
+                x,y=p(r['x_m'],r['y_m']);self.txt(x+dx,y+dy,short(r['player']),9.3,white,True)
+            self.txt(b[0]-32,b[1]-13,'Di María',10,mint,True)
+            self.txt(L,593,'The run beyond the ball',23,ink,True)
+            self.para(L,619,'Watch Mac Allister after he passes to Messi. He keeps running, reaches the ball from Álvarez and sends it across to Di María. France’s defenders have to turn while the far-side runner stays available.',D,11.7,ink,17.6)
+        else:
+            self.txt(L,590,t+' attack to the right',18,home,True,width=D)
+            self.para(L,616,'The map shows the last 40 attempts in this interval. Each arrow runs from pass origin to recorded destination.' if len(clip['passes'])>40 else 'The map combines the two teams on one pitch. Arrows follow recorded pass starts and ends in the supplied event interval.')
+        self.caption(694,'Two views of the same game','The 40-second video uses reviewed tracking. The match totals come from StatsBomb events and 360 snapshots through extra time. The shootout is excluded from the tables.' if self.final else 'Tracking covers the supplied video. The event tables cover the supplied match through extra time, excluding shootouts. The interval on this page uses the event clock.')
+    def vision(self):
+        v=self.v
+        self.start('Video    /    Tracking audit','What the camera captures','White boxes follow the light team and blue boxes follow the dark team. Each dot maps a sampled foot position.')
+        self.metrics(158,[('Source',f"{v['width']} × {v['height']}",ink),('Player frames',f"{v['player_frames']:,}",home),('Ball frames',f"{v['ball_frames']:,}",home),('Total frames',f"{v['frames']:,}",ink)])
+        p=self.pitch(L,232,D)
+        for a in self.d['field']:
+            col={'A':home,'B':away}.get(a['team'],muted);self.dot(*p(a['x_m'],a['y_m']),1.85,blend(col,white,.28))
+        self.txt(L,591,'LIGHT KIT',9,home,True);self.txt(L+72,591,'DARK KIT',9,away,True)
+        self.txt(R,591,f"{v['positions']:,} projected player locations   /   105 × 68 m reference",9,muted,False,'r')
+        src=v['ball_sources']
+        self.txt(L,626,'Ball visibility',14,ink,True)
+        x=L
+        for k,c in [('model',home),('review',away),('interpolation','#7597A9')]:
+            step=src.get(k,0)*D/v['frames'];self.rect(x,640,step,8,c);x+=step
+        self.rect(x,640,R-x,8,pale)
+        self.txt(L,667,'   /   '.join([str(src.get(k,0))+' '+n for k,n in [('model','detections'),('review','review keys'),('interpolation','interpolated')]])+f"   /   {v['frames']-v['ball_frames']} unmarked",10,ink,True,width=D)
+        self.para(L,697,f"{v['calibrated']} of {v['attempts']} sampled views passed the field checks. Median leave-one-out residual across accepted fits was {num(v['median_loo_m'],2)} m. This measures landmark consistency. It cannot establish true player position or running speed.",D,10.5)
+        self.para(L,753,'The reviewer joined tracks and corrected ball positions. One or two digits show a reviewed shirt number. Numbers from 101 up identify temporary tracks.' if v['reviewed'] else 'Labels are temporary track IDs. New views, overlapping players and shirts with similar colours can interrupt a track or switch its identity.',D,10,muted)
+    def passage(self):
+        a=self.m['clip'];ps=a['passes']
+        for i,rows in enumerate(chunk(ps,16)):
+            self.start('Video    /    Event clock    /    Period '+str(a['period']),'Pass by pass' if not i else 'Pass by pass, continued',f"{clock(a['start'])} to {clock(a['end'])}   /   {len(ps)} attempts   /   {sum(x['result']=='Complete' for x in ps)} completed. Coordinates in metres, relative to the passing team’s own goal. A dash means unavailable.")
+            pos=[4,47,133,213,299,385,470];wid=[40,80,75,80,80,75,40]
+            self.row(174,['Time','From','To','Start  (x, y)','End  (x, y)','Result','Lines'],pos,wid,23,header=True)
+            for j,r in enumerate(rows):
+                loc=lambda x,y:f'{x:.1f}, {y:.1f}'
+                self.row(200+j*22,[r['clock'],short(r['player']),short(r['to']),loc(r['x_m'],r['y_m']),loc(r['end_x_m'],r['end_y_m']),r['result'],num(r['lines'],0)],pos,wid,22,j%2==0,color=self.colors[r['team']],sz=9.4)
+            self.caption(548,'Reading the sequence','The provider timestamps the start of each pass. An incomplete attempt can have an intended recipient. Only completed attempts enter the network. A line count is a geometric estimate using the opponent’s positions at release.')
+            self.txt(L,656,'CHANGES OF CONTROL    /    FIRST FOUR IN THE CLIP',9,muted,True)
+            for j,r in enumerate(a['turnovers'][:4]):
+                y=680+22*j
+                self.row(y,[r['clock'],short(r['lost_by']),short(r['player']),f"{r['x_m']:.1f}, {r['y_m']:.1f}",r['next_10s']],[4,57,172,290,390],[45,110,112,90,120],22,shade=j%2==0,color=self.colors[r['team']])
+            self.txt(L,782,'Time    /    last actor    /    next actor    /    regain location    /    next ten seconds',8.5,muted)
