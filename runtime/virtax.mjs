@@ -81,3 +81,37 @@ export async function template(c,id){
   if(pt.labels?.app!=='outside'||pt.kind!=='oci')throw Error('This is not a OutSide worker point.')
   return pt
 }
+export async function run(c,id,input){
+  const pt=await template(c,id)
+  if(pt.labels.build!==version)throw Error('Worker changed. Run outside retire and outside prepare.')
+  log('Point       '+pt.id)
+  const start=performance.now()
+  const options={name:'outside-job-'+uid(),labels:{app:'outside',build:version}}
+  const disk=await c.disk.copy(pt.disks.boot,options)
+  let from
+  try {
+    await c.waitForReady(disk,{signal:AbortSignal.timeout(90000)})
+    from=await c.image.oci(disk)
+  } catch(e) {await c.disk.remove(disk);throw e}
+  Object.assign(options,{cpus:1,memory:MiB(512),devices:[],command:['/bin/sleep'],args:['900']})
+  return isolated(c,from,options,async m=>{
+    const fs=c.machine.fs
+    const ms=Math.round(performance.now()-start)
+    log('Booted      '+m.id+' · '+ms+' ms')
+    if(!(await fs.exists(m,'/tmp/outside')))await fs.mkdir(m,'/tmp/outside')
+    for(const [name,bytes] of sources) {
+      if(!(await fs.exists(m,base+name)) || sha(await fs.read(m,base+name))!==sha(bytes))
+        await fs.write(m,base+name,bytes)
+    }
+    if(await fs.exists(m,base+'request.zip')||await fs.exists(m,base+'done'))throw Error('Dirty worker refused')
+    log('Isolation   No network device · private boot disk')
+    await fs.write(m,base+'request.zip',input,{mode:0o600})
+    const x=await c.machine.exec(m,['/bin/sh','-ec','cd /tmp && /usr/local/bin/python3 -m outside.worker outside/request.zip outside/answer.zip && sha256sum outside/answer.zip'],{signal:AbortSignal.timeout(180000)})
+    if(x.code!==0)throw Error('Analysis returned '+x.code+' '+Buffer.from(x.errors).toString().slice(-600))
+    const digest=Buffer.from(x.output).toString().trim().split(' ')[0]
+    const output=Buffer.from(await fs.read(m,base+'answer.zip'))
+    if(sha(output)!==digest)throw Error('Worker result digest mismatch')
+    log('Verified    '+digest.slice(0,16)+' · SHA-256')
+    return {output,proof:{engine:'virtax',point:pt.id,machine:m.id,boot_ms:ms,build:version,input:sha(input),output:digest,network_devices:0}}
+  })
+}
