@@ -7,6 +7,22 @@
   "engines": {
     "node": ">=22"
   },
+  "bin": {
+    "outside": "bin/outside.mjs"
+  },
+  "files": [
+    "bin",
+    "outside/*.py",
+    "assets",
+    "runtime",
+    "tools",
+    "requirements.txt",
+    "README.md",
+    "METHODS.md",
+    "LICENSE",
+    "examples/*.json",
+    "examples/*.gz"
+  ],
   "scripts": {
     "test": "node --test tests/*.test.mjs",
     "test:vision": "python3 -m unittest discover -s tests -v"
