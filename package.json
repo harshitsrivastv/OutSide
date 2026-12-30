@@ -6,11 +6,11 @@
   "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/harshitshrivstv/OutSide.git"
+    "url": "git+https://github.com/hasrhitshrivastava/OutSide.git"
   },
-  "homepage": "https://github.com/harshitshrivstv/OutSide#readme",
+  "homepage": "https://github.com/hasrhitshrivastava/OutSide#readme",
   "bugs": {
-    "url": "https://github.com/harshitshrivstv/OutSide/issues"
+    "url": "https://github.com/hasrhitshrivastava/OutSide/issues"
   },
   "keywords": [
     "football",
