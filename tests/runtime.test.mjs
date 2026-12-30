@@ -1,0 +1,88 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync, writeFileSync, existsSync, rmSync, mkdirSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {spawnSync} from 'node:child_process'
+import {isolated, run, prepare, sha, version} from '../runtime/virtax.mjs'
+
+function rig({net=false,failCreate=false,badHash=false,downloadFailure=false}={}){
+  const calls=[], input=Buffer.from('request data'), output=Buffer.from('verified results')
+  const files=new Map(), labels={app:'outside',build:version}
+  const point={id:'point',kind:'oci',labels,disks:{boot:'seed'}}
+  const c={
+    node:{list:async()=>[{kind:'worker',has:{architecture:'arm64'}}]},
+    disk:{
+      fromImage:async(ref,o)=>{assert.equal(o.architecture,'arm64');return 'imported'},
+      copy:async(d)=>{assert.equal(d,'seed');calls.push('copy');return 'private'},
+      remove:async d=>calls.push('disk '+d)
+    },
+    point:{get:async()=>point},
+    waitForReady:async()=>{},
+    image:{oci:async disk=>{
+      if(downloadFailure)throw Error('registry offline')
+      return {disk}
+    }},
+    machine:{
+      create:async opts=>{
+        calls.push('create')
+        if(failCreate)throw Error('capacity')
+        assert.deepEqual(opts.devices,[])
+        return {id:'test-worker'}
+      },
+      until:async m=>({...m,devices:net?[{kind:'net'}]:[]}),
+      get:async()=>({phase:'running',wanted:'running'}),
+      stop:async(m,o)=>{assert.equal(o.wait,true);calls.push('stop')},
+      remove:async(m,o)=>{assert.equal(o.disks,'boot');calls.push('removed');return {left:[]}},
+      capture:async()=>{calls.push('capture');return point},
+      fs:{
+        exists:async(m,f)=>files.has(f),
+        mkdir:async(m,f)=>files.set(f,true),
+        write:async(m,f,b)=>{
+          files.set(f,b)
+          if(f==='/tmp/boot')files.set('/tmp/outside/ready','outside-v1')
+        },
+        readText:async(m,f)=>files.get(f),
+        read:async(m,f)=>files.get(f)
+      },
+      exec:async(m,cmd)=>{
+        if(cmd[0]==='/bin/sync')return {code:0}
+        assert.deepEqual(files.get('/tmp/outside/request.zip'),input)
+        files.set('/tmp/outside/answer.zip',output)
+        return {code:0,output:Buffer.from(badHash?'wrong':sha(output))}
+      }
+    }
+  }
+  return {c,calls,files,input,output}
+}
+test('the seed has no match input and its machine is released',async()=>{
+  const {c,calls,files}=rig()
+  assert.equal(await prepare(c),'point')
+  assert.deepEqual(calls,['create','capture','stop','removed'])
+  assert.ok(!files.has('/tmp/outside/request.zip'))
+})
+test('failed seed import cleans up only the new disk',async()=>{
+  const {c,calls}=rig({downloadFailure:true})
+  await assert.rejects(prepare(c),/registry offline/)
+  assert.deepEqual(calls,['disk imported'])
+})
+test('per-job boot disk, checked bytes and no network',async()=>{
+  const {c,calls,input,output}=rig()
+  const result=await run(c,'point',input)
+  assert.deepEqual(result.output,output)
+  assert.equal(result.proof.output,sha(output))
+  assert.equal(result.proof.network_devices,0)
+  assert.deepEqual(calls,['copy','create','stop','removed'])
+})
+for(const [label,opts,pattern] of [['network',{net:true},/network interface/],['corrupt result',{badHash:true},/digest mismatch/]]){
+  test(label+' causes rejection and cleanup',async()=>{
+    const {c,calls,input}=rig(opts)
+    await assert.rejects(run(c,'point',input),pattern)
+    assert.deepEqual(calls,['copy','create','stop','removed'])
+  })
+}
+test('machine creation failure cleans up only the private copy',async()=>{
+  const {c,calls}=rig({failCreate:true})
+  await assert.rejects(isolated(c,{disk:'private'},{},async()=>{}),/capacity/)
+  assert.deepEqual(calls,['create','disk private'])
+})
