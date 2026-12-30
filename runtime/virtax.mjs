@@ -45,3 +45,39 @@ export async function isolated(c,from,options,job) {
     }
   }
 }
+export async function prepare(c,architecture){
+  architecture??=(await c.node.list()).find(n=>n.kind==='worker'&&n.has?.architecture)?.has.architecture ?? (process.arch==='arm64'?'arm64':'x86-64')
+  const name='outside-seed-'+uid()
+  const labels={app:'outside',build:version}
+  log('Preparing   Python worker · 1 vCPU · 512 MiB')
+  const disk=await c.disk.fromImage('docker.io/library/python:3.13-alpine',{architecture,name,labels})
+  let image
+  try{
+    image=await c.image.oci(disk,{signal:AbortSignal.timeout(600000)})
+  }catch(e){await c.disk.remove(disk);throw e}
+  let pt
+  try{
+    return await isolated(c,image,{name,labels,cpus:1,memory:MiB(512),devices:[],
+      command:['/bin/sh'],args:['-c','cd /tmp && while [ ! -f /tmp/boot ]; do sleep 0.1; done; exec /usr/local/bin/python3 -u -m outside.worker']},async m=>{
+      const fs=c.machine.fs
+      await fs.mkdir(m,'/tmp/outside')
+      for(const [name,bytes] of sources)await fs.write(m,base+name,bytes)
+      await fs.write(m,'/tmp/boot','go')
+      if(await poll(c,m,'ready',30000)!=='outside-v1')throw Error('Wrong worker version')
+      if(await fs.exists(m,base+'request.zip'))throw Error('Template already contains user input')
+      const flush=await c.machine.exec(m,['/bin/sync'])
+      if(flush.code)throw Error('Worker disk sync failed')
+      log('Snapshot    Python ready · no match data')
+      pt=await c.machine.capture(m,{name:'outside-'+uid(),labels})
+      await c.waitForReady(pt,{signal:AbortSignal.timeout(120000)})
+      log('Point       '+pt.id)
+      return pt.id
+    })
+  }catch(e){if(pt)await c.point.remove(pt);throw e}
+}
+export async function template(c,id){
+  if(!id)throw Error('Run outside prepare first.')
+  const pt=await c.point.get(id)
+  if(pt.labels?.app!=='outside'||pt.kind!=='oci')throw Error('This is not a OutSide worker point.')
+  return pt
+}
